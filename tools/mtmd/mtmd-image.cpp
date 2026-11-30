@@ -864,6 +864,12 @@ mtmd_image_preproc_out mtmd_image_preprocessor_kimik25::preprocess(const mtmd_im
 // rounds before the pixel checks (an edge may round to 0) and computes in double, as transformers does
 mtmd_image_size mtmd_image_preprocessor_qwen3vl::smart_resize(int width, int height, int factor, int64_t min_pixels, int64_t max_pixels,
                                                               int n_frames, int temporal_factor) {
+    if (width <= 0 || height <= 0) {
+        // a zero edge makes the min_pixels branch below divide by zero (0.0/0.0 is NaN), and
+        // casting NaN to int is undefined behavior; placeholder bitmaps (used for token
+        // counting without real pixel data) are a legitimate 0x0 input, so return early instead
+        return {factor, factor};
+    }
     double h = height;
     double w = width;
     // the video variant first upscales edges below factor
