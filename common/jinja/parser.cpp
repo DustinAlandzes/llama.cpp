@@ -200,9 +200,13 @@ private:
             result = mk_stmt<call_statement>(start_pos, std::move(call_expr), std::move(caller_args), std::move(body));
 
         } else if (name == "filter") {
+            size_t filter_pos = peek().pos;
             auto filter_node = parse_primary_expression();
             if (is_type<identifier>(filter_node) && is(token::open_paren)) {
                 filter_node = parse_call_expression(std::move(filter_node));
+            }
+            if (!is_type<identifier>(filter_node) && !is_type<call_expression>(filter_node)) {
+                throw parser_exception("Parser Error: filter name must be an identifier", source, filter_pos);
             }
             expect(token::close_statement, "Expected %}");
 
@@ -282,7 +286,11 @@ private:
     }
 
     statement_ptr parse_macro_statement(size_t start_pos) {
+        size_t name_pos = peek().pos;
         auto name = parse_primary_expression();
+        if (!is_type<identifier>(name)) {
+            throw parser_exception("Parser Error: macro name must be an identifier", source, name_pos);
+        }
         auto args = parse_args(false);
         expect(token::close_statement, "Expected %}");
         statements body;
@@ -307,7 +315,11 @@ private:
 
     statement_ptr parse_for_statement(size_t start_pos) {
         // e.g., `message` in `for message in messages`
+        size_t loop_var_pos = peek().pos;
         auto loop_var = parse_expression_sequence(true); // should be an identifier/tuple
+        if (!is_type<identifier>(loop_var) && !is_type<tuple_literal>(loop_var)) {
+            throw parser_exception("Parser Error: for-loop variable must be an identifier or tuple", source, loop_var_pos);
+        }
         if (!is_identifier("in")) throw std::runtime_error("Expected 'in'");
         ++current; // consume 'in'
 
@@ -453,6 +465,7 @@ private:
             ++current; // consume 'is'
             bool negate = false;
             if (is_identifier("not")) { ++current; negate = true; }
+            size_t test_pos = peek().pos;
             auto test_id = parse_primary_expression();
             if (is(token::open_paren)) {
                 test_id = parse_call_expression(std::move(test_id));
@@ -462,6 +475,9 @@ private:
                 statements args;
                 args.push_back(parse_unary_expression());
                 test_id = mk_stmt<call_expression>(call_pos, std::move(test_id), std::move(args));
+            }
+            if (!is_type<identifier>(test_id) && !is_type<call_expression>(test_id)) {
+                throw parser_exception("Parser Error: test name must be an identifier", source, test_pos);
             }
             operand = mk_stmt<test_expression>(start_pos, std::move(operand), negate, std::move(test_id));
         }
@@ -474,8 +490,12 @@ private:
         while (is(token::pipe)) {
             size_t start_pos = current;
             ++current; // consume pipe
+            size_t filter_pos = peek().pos;
             auto filter = parse_primary_expression();
             if (is(token::open_paren)) filter = parse_call_expression(std::move(filter));
+            if (!is_type<identifier>(filter) && !is_type<call_expression>(filter)) {
+                throw parser_exception("Parser Error: filter name must be an identifier", source, filter_pos);
+            }
             operand = mk_stmt<filter_expression>(start_pos, std::move(operand), std::move(filter));
         }
         return operand;
@@ -528,10 +548,14 @@ private:
                 bool is_kwargs = t.t == token::power_operator;
                 arg = mk_stmt<spread_expression>(start_pos, parse_expression(), is_kwargs);
             } else {
+                size_t arg_pos = peek().pos;
                 arg = parse_expression();
                 if (is(token::equals)) {
                     // keyword argument
                     // e.g., func(x = 5, y = a or b)
+                    if (!is_type<identifier>(arg)) {
+                        throw parser_exception("Parser Error: keyword argument name must be an identifier", source, arg_pos);
+                    }
                     size_t start_pos = current;
                     ++current; // consume equals
                     arg = mk_stmt<keyword_argument_expression>(start_pos, std::move(arg), parse_expression());
