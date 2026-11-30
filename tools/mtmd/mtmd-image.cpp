@@ -128,12 +128,25 @@ struct img_tool {
             return {0, 0};
         }
 
-        auto round_by_factor = [f = opts.align_size, even = opts.round_half_even](float x) {
+        // cap any single edge at this value before it can be multiplied by anything else;
+        // keeps every intermediate product below (1<<20) * (1<<20), well inside int64_t, and
+        // matches the resize target cap enforced later in img_tool::resize_pillow()
+        constexpr int64_t edge_cap = 65536;
+        auto clamp_edge = [edge_cap](int64_t v) { return std::clamp<int64_t>(v, 1, edge_cap); };
+
+        auto round_by_factor = [f = opts.align_size, even = opts.round_half_even, clamp_edge](float x) {
             const float q = x / static_cast<float>(f);
-            return static_cast<int>(even ? std::nearbyint(q) : std::round(q)) * f;
+            const int64_t rounded = static_cast<int64_t>(even ? std::nearbyint(q) : std::round(q));
+            return static_cast<int>(clamp_edge(rounded * f));
         };
-        auto ceil_by_factor  = [f = opts.align_size](float x) { return static_cast<int>(std::ceil(x / static_cast<float>(f))) * f; };
-        auto floor_by_factor = [f = opts.align_size](float x) { return static_cast<int>(std::floor(x / static_cast<float>(f))) * f; };
+        auto ceil_by_factor  = [f = opts.align_size, clamp_edge](float x) {
+            const int64_t v = static_cast<int64_t>(std::ceil(x / static_cast<float>(f)));
+            return static_cast<int>(clamp_edge(v * f));
+        };
+        auto floor_by_factor = [f = opts.align_size, clamp_edge](float x) {
+            const int64_t v = static_cast<int64_t>(std::floor(x / static_cast<float>(f)));
+            return static_cast<int>(clamp_edge(v * f));
+        };
 
         int w_bar, h_bar;
         if (opts.longest_edge > 0) {
@@ -147,11 +160,12 @@ struct img_tool {
             h_bar = std::max(opts.align_size, round_by_factor(height));
         }
 
-        if (opts.max_pixels > 0 && h_bar * w_bar > opts.max_pixels) {
+        const int64_t area = static_cast<int64_t>(h_bar) * static_cast<int64_t>(w_bar);
+        if (opts.max_pixels > 0 && area > opts.max_pixels) {
             const auto beta = std::sqrt(static_cast<float>(height) * width / opts.max_pixels);
             h_bar = std::max(opts.align_size, floor_by_factor(height / beta));
             w_bar = std::max(opts.align_size, floor_by_factor(width  / beta));
-        } else if (opts.min_pixels > 0 && h_bar * w_bar < opts.min_pixels) {
+        } else if (opts.min_pixels > 0 && area < opts.min_pixels) {
             const auto beta = std::sqrt(static_cast<float>(opts.min_pixels) / (static_cast<float>(height) * width));
             h_bar = ceil_by_factor(height * beta);
             w_bar = ceil_by_factor(width * beta);
